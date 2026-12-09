@@ -1,0 +1,54 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Works whether you uploaded the project folder OR the .zip (it unzips the zip for you here)
+      - name: Locate project
+        run: |
+          if [ -f settings.gradle.kts ] || [ -f settings.gradle ]; then
+            PROJ="."
+          else
+            ZIP=$(find . -maxdepth 2 -name '*.zip' -not -path './.git/*' | head -n 1)
+            [ -n "$ZIP" ] || { echo "No project folder or .zip found in the repo"; exit 1; }
+            echo "Unzipping $ZIP"
+            mkdir -p "$RUNNER_TEMP/src"
+            unzip -q "$ZIP" -d "$RUNNER_TEMP/src"
+            SETTINGS=$(find "$RUNNER_TEMP/src" -name settings.gradle.kts -not -path '*/__MACOSX/*' | head -n 1)
+            [ -n "$SETTINGS" ] || { echo "settings.gradle.kts not found inside the zip"; exit 1; }
+            PROJ=$(dirname "$SETTINGS")
+          fi
+          echo "PROJECT_DIR=$(cd "$PROJ" && pwd)" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install Android SDK packages
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+
+      - name: Build debug APK
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: gradle assembleDebug --no-daemon --stacktrace
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FalconX-debug-apk
+          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          
